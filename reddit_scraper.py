@@ -72,9 +72,12 @@ class RedditScraper:
         return df
 
     def save_to_csv(self, df, subreddit_name):
-        """Save the scraped data to a CSV file."""
+        """Save the scraped data to a CSV file in the results folder."""
+        # Create results directory if it doesn't exist
+        os.makedirs('results', exist_ok=True)
+        
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        filename = f'{subreddit_name}_{timestamp}.csv'
+        filename = os.path.join('results', f'{subreddit_name}_{timestamp}.csv')
         df.to_csv(filename, index=False, encoding='utf-8')
         print(f'Data saved to {filename}')
 
