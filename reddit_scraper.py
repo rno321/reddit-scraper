@@ -3,6 +3,7 @@ import praw
 import pandas as pd
 from datetime import datetime
 from dotenv import load_dotenv
+import csv
 
 # Load environment variables
 load_dotenv()
@@ -16,57 +17,63 @@ class RedditScraper:
             user_agent="script:reddit_scraper:v1.0"
         )
 
-    def scrape_subreddit(self, subreddit_name, limit=None, sort='hot'):
+    def scrape_subreddit(self, subreddit_name, limit=None):
         """
-        Scrape posts from a specified subreddit.
+        Scrape top posts of all time from a specified subreddit.
         
         Args:
             subreddit_name (str): Name of the subreddit to scrape
             limit (int, optional): Maximum number of posts to scrape. None for no limit
-            sort (str): Sort type ('hot', 'new', 'top', 'rising')
         
         Returns:
             pandas.DataFrame: DataFrame containing the scraped data
         """
         subreddit = self.reddit.subreddit(subreddit_name)
-        
-        # Get the appropriate listing based on sort type
-        if sort == 'hot':
-            posts = subreddit.hot(limit=limit)
-        elif sort == 'new':
-            posts = subreddit.new(limit=limit)
-        elif sort == 'top':
-            posts = subreddit.top(limit=limit)
-        elif sort == 'rising':
-            posts = subreddit.rising(limit=limit)
-        else:
-            raise ValueError("Sort must be one of: 'hot', 'new', 'top', 'rising'")
-
-        # List to store post data
         data = []
+        posts_processed = 0
         
-        for post in posts:
-            # Get post comments
-            post.comments.replace_more(limit=0)  # Remove MoreComments objects
-            comments = [comment.body for comment in post.comments.list()]
-            
-            # Create post data dictionary
-            post_data = {
-                'id': post.id,
-                'title': post.title,
-                'author': str(post.author),
-                'score': post.score,
-                'upvote_ratio': post.upvote_ratio,
-                'created_utc': datetime.fromtimestamp(post.created_utc).isoformat(),
-                'num_comments': post.num_comments,
-                'url': post.url,
-                'selftext': post.selftext,
-                'is_self': post.is_self,
-                'permalink': f'https://reddit.com{post.permalink}',
-                'comments': comments
-            }
-            data.append(post_data)
+        # Get top posts of all time
+        for post in subreddit.top(time_filter='all', limit=None):
+            if limit and posts_processed >= limit:
+                break
+                
+            try:
+                # Get post comments
+                post.comments.replace_more(limit=0)  # Remove MoreComments objects
+                # Clean and join comments, replacing newlines with spaces
+                comments = [' '.join(comment.body.split()) for comment in post.comments.list()]
+                comments_str = '|'.join(comments)  # Join comments with pipe separator
+                
+                # Clean post text fields
+                title = ' '.join(post.title.split()) if post.title else ''
+                selftext = ' '.join(post.selftext.split()) if post.selftext else ''
+                
+                # Create post data dictionary
+                post_data = {
+                    'id': post.id,
+                    'title': title,
+                    'author': str(post.author),
+                    'score': post.score,
+                    'upvote_ratio': post.upvote_ratio,
+                    'created_utc': datetime.fromtimestamp(post.created_utc).isoformat(),
+                    'num_comments': post.num_comments,
+                    'url': post.url,
+                    'selftext': selftext,
+                    'is_self': post.is_self,
+                    'permalink': f'https://reddit.com{post.permalink}',
+                    'comments': comments_str
+                }
+                data.append(post_data)
+                posts_processed += 1
+                
+                if posts_processed % 10 == 0:
+                    print(f'Processed {posts_processed} posts...')
+                    
+            except Exception as e:
+                print(f"Error processing post {post.id}: {str(e)}")
+                continue
 
+        print(f'Finished processing {posts_processed} posts')
         # Convert to DataFrame
         df = pd.DataFrame(data)
         return df
@@ -78,7 +85,7 @@ class RedditScraper:
         
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         filename = os.path.join('results', f'{subreddit_name}_{timestamp}.csv')
-        df.to_csv(filename, index=False, encoding='utf-8')
+        df.to_csv(filename, index=False, encoding='utf-8', quoting=csv.QUOTE_ALL)
         print(f'Data saved to {filename}')
 
 def main():
@@ -95,13 +102,10 @@ def main():
     except ValueError:
         limit = None
     
-    # Get sort type
-    sort_type = input("Enter sort type (hot/new/top/rising) [default: hot]: ").lower() or 'hot'
-    
     try:
         # Scrape the data
         print(f"Scraping r/{subreddit_name}...")
-        df = scraper.scrape_subreddit(subreddit_name, limit=limit, sort=sort_type)
+        df = scraper.scrape_subreddit(subreddit_name, limit=limit)
         
         # Save the data
         scraper.save_to_csv(df, subreddit_name)
