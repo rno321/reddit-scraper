@@ -4,6 +4,7 @@ import pandas as pd
 from datetime import datetime
 from dotenv import load_dotenv
 import csv
+from supabase import create_client
 
 # Load environment variables
 load_dotenv()
@@ -16,6 +17,15 @@ class RedditScraper:
             client_secret=os.getenv('REDDIT_CLIENT_SECRET'),
             user_agent="script:reddit_scraper:v1.0"
         )
+        
+        # Initialize Supabase client
+        supabase_url = os.getenv('SUPABASE_URL')
+        supabase_key = os.getenv('SUPABASE_KEY')
+        if supabase_url and supabase_key:
+            self.supabase = create_client(supabase_url, supabase_key)
+        else:
+            print("Warning: Supabase credentials not found. Data will only be saved to CSV.")
+            self.supabase = None
 
     def get_csv_filename(self, subreddit_name):
         """Generate CSV filename with timestamp."""
@@ -23,9 +33,20 @@ class RedditScraper:
         os.makedirs('results', exist_ok=True)
         return os.path.join('results', f'{subreddit_name}_{timestamp}.csv')
 
+    def save_to_supabase(self, post_data):
+        """Save post data to Supabase table."""
+        if not self.supabase:
+            return
+            
+        try:
+            # Insert data into the reddit_posts table
+            self.supabase.table('reddit_posts').insert(post_data).execute()
+        except Exception as e:
+            print(f"Error saving to Supabase: {str(e)}")
+
     def scrape_subreddit(self, subreddit_name, limit=None):
         """
-        Scrape top posts of all time from a specified subreddit and stream to CSV.
+        Scrape top posts of all time from a specified subreddit and save to CSV and Supabase.
         
         Args:
             subreddit_name (str): Name of the subreddit to scrape
@@ -37,7 +58,8 @@ class RedditScraper:
         
         # Define the fields we want to save
         fields = ['id', 'title', 'author', 'score', 'upvote_ratio', 'created_utc',
-                 'num_comments', 'url', 'selftext', 'is_self', 'permalink', 'comments']
+                 'num_comments', 'url', 'selftext', 'is_self', 'permalink', 'comments',
+                 'subreddit']  # Added subreddit field
         
         print(f'Saving data to {filename}')
         
@@ -75,12 +97,16 @@ class RedditScraper:
                         'selftext': selftext,
                         'is_self': post.is_self,
                         'permalink': f'https://reddit.com{post.permalink}',
-                        'comments': comments_str
+                        'comments': comments_str,
+                        'subreddit': subreddit_name
                     }
                     
                     # Write the post data immediately to CSV
                     writer.writerow(post_data)
                     f.flush()  # Ensure data is written to disk
+                    
+                    # Save to Supabase
+                    self.save_to_supabase(post_data)
                     
                     posts_processed += 1
                     if posts_processed % 10 == 0:
